@@ -38,9 +38,10 @@ use const_export::export;
 let artifact = export("allow", &table, true).unwrap();
 println!("{}", artifact.rust);
 println!("{}", artifact.c);
+println!("{}", artifact.header);
 ```
 
-The Rust artifact defines a `const` byte array and a function `allow(encoding) -> Option<bool>`. `None` means the encoding is outside the table. `Some(true)` and `Some(false)` are the table values. The C artifact defines a byte array and `int allow_eval(unsigned encoding)`. It returns `1` for true, `0` for false, and `-1` for an out-of-range encoding. The name must be a non-empty identifier of ASCII letters, digits, or `_`.
+The Rust artifact defines a `const` byte array and a function `allow(encoding) -> Option<bool>`. `None` means the encoding is outside the table. `Some(true)` and `Some(false)` are the table values. The C artifact defines a byte array and `int allow_eval(unsigned encoding)`. It returns `1` for true, `0` for false, and `-1` for an out-of-range encoding. The C fragment has no include guard and no prototype. `artifact.header` is the matching header: an include guard and `int allow_eval(unsigned encoding);`. A header makes the fragment callable from another translation unit. Include the header, compile the fragment as its own file, and link the two. The C code uses `unsigned`, so the header does not include `stdint.h`. The name must start with an ASCII letter or `_`, and the rest must be ASCII letters, digits, or `_`. Rust keywords and C keywords are refused, including `type`, `match`, `if`, `int`, and `unsigned`. `allow` and `_ok` are accepted.
 
 `export("allow", &table, false)` returns an error and emits nothing.
 
@@ -64,6 +65,8 @@ After export, you can still evaluate every encoding again with `eval` and compar
 ## Level 4 — what the artifact is
 
 The artifact is a lookup table. Changing one input bit is one index. The table does not explain why an encoding is allowed. Keep the checked predicate and the check result beside the artifact if a later reader needs that reason.
+
+A header makes the fragment callable. A compiled table is still only as good as the check that produced it. Compiling the C, or including the header, does not replay the predicate.
 
 `checked = true` is trusted by this crate. Passing `true` without running a check produces an artifact. The refusal on `export` only happens when the caller passes `false`. The emitted functions reject an encoding outside the table. They do not wrap the index and they do not read past the byte array.
 

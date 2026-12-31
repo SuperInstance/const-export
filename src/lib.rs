@@ -26,11 +26,15 @@ pub struct Table {
 }
 
 /// Emitted artifact.
+///
+/// `c` is the C fragment: a static table and the eval function body.
+/// `header` declares that eval function so another translation unit can call it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Artifact {
     pub table: Table,
     pub rust: String,
     pub c: String,
+    pub header: String,
 }
 
 /// Build a table by evaluating `predicate` on every encoding.
@@ -77,7 +81,7 @@ pub fn replay(table: &Table, predicate: impl Fn(u32) -> bool) -> Result<(), Stri
     Ok(())
 }
 
-/// Emit Rust and C only when `checked` is true.
+/// Emit Rust, C, and a C header only when `checked` is true.
 ///
 /// `checked` is a caller statement. This function does not replay the table.
 pub fn export(name: &str, table: &Table, checked: bool) -> Result<Artifact, String> {
@@ -87,7 +91,7 @@ pub fn export(name: &str, table: &Table, checked: bool) -> Result<Artifact, Stri
     emit(name, table)
 }
 
-/// Emit Rust and C only when `table` matches `predicate` on every encoding.
+/// Emit Rust, C, and a C header only when `table` matches `predicate` on every encoding.
 ///
 /// This path runs [`replay`] itself. A mismatch refuses the export.
 pub fn export_verified(
@@ -106,15 +110,132 @@ fn emit(name: &str, table: &Table) -> Result<Artifact, String> {
     Ok(Artifact {
         rust: rust_source(name, table),
         c: c_source(name, table),
+        header: c_header(name),
         table: table.clone(),
     })
 }
 
 fn check_name(name: &str) -> Result<(), String> {
-    if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') || name.is_empty() {
+    let mut bytes = name.bytes();
+    let Some(first) = bytes.next() else {
+        return Err("name must be a simple identifier".into());
+    };
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return Err("name must be a simple identifier".into());
+    }
+    if !bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        return Err("name must be a simple identifier".into());
+    }
+    if is_reserved_name(name) {
         return Err("name must be a simple identifier".into());
     }
     Ok(())
+}
+
+/// Rust keywords that cannot be function names, and C keywords that cannot
+/// appear as `int {name}_eval` or `static const unsigned char {name}`.
+fn is_reserved_name(name: &str) -> bool {
+    const RESERVED: &[&str] = &[
+        // Rust strict and reserved keywords.
+        "Self",
+        "abstract",
+        "as",
+        "async",
+        "await",
+        "become",
+        "box",
+        "break",
+        "const",
+        "continue",
+        "crate",
+        "do",
+        "dyn",
+        "else",
+        "enum",
+        "extern",
+        "false",
+        "final",
+        "fn",
+        "for",
+        "gen",
+        "if",
+        "impl",
+        "in",
+        "let",
+        "loop",
+        "macro",
+        "match",
+        "mod",
+        "move",
+        "mut",
+        "override",
+        "priv",
+        "pub",
+        "ref",
+        "return",
+        "self",
+        "static",
+        "struct",
+        "super",
+        "trait",
+        "true",
+        "try",
+        "type",
+        "typeof",
+        "unsafe",
+        "unsized",
+        "use",
+        "virtual",
+        "where",
+        "while",
+        "yield",
+        // C keywords, including C11, C23, and gcc `asm`.
+        "_Alignas",
+        "_Alignof",
+        "_Atomic",
+        "_BitInt",
+        "_Bool",
+        "_Complex",
+        "_Decimal128",
+        "_Decimal32",
+        "_Decimal64",
+        "_Generic",
+        "_Imaginary",
+        "_Noreturn",
+        "_Static_assert",
+        "_Thread_local",
+        "alignas",
+        "alignof",
+        "asm",
+        "auto",
+        "bool",
+        "case",
+        "char",
+        "constexpr",
+        "default",
+        "double",
+        "float",
+        "goto",
+        "inline",
+        "int",
+        "long",
+        "nullptr",
+        "register",
+        "restrict",
+        "short",
+        "signed",
+        "sizeof",
+        "static_assert",
+        "switch",
+        "thread_local",
+        "typedef",
+        "typeof_unqual",
+        "union",
+        "unsigned",
+        "void",
+        "volatile",
+    ];
+    RESERVED.contains(&name)
 }
 
 fn check_table_shape(table: &Table) -> Result<(), String> {
@@ -183,6 +304,28 @@ fn c_source(name: &str, table: &Table) -> String {
     body
 }
 
+/// Header for the C fragment. The fragment uses `unsigned`, so this header
+/// does not include `stdint.h`.
+fn c_header(name: &str) -> String {
+    let guard = include_guard(name);
+    format!(
+        "#ifndef {guard}\n#define {guard}\n\nint {name}_eval(unsigned encoding);\n\n#endif /* {guard} */\n"
+    )
+}
+
+/// Include guard that stays a C identifier even when `name` starts with `_`.
+fn include_guard(name: &str) -> String {
+    let leading = name.bytes().take_while(|&b| b == b'_').count();
+    let rest = name[leading..].to_ascii_uppercase();
+    if leading == 0 {
+        format!("CONST_EXPORT_{rest}_H")
+    } else if rest.is_empty() {
+        format!("CONST_EXPORT_{leading}UNDERSCORE_H")
+    } else {
+        format!("CONST_EXPORT_{leading}UNDERSCORE_{rest}_H")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -228,5 +371,22 @@ mod tests {
         let artifact = export_verified("allow", &table, |encoding| encoding == 1).unwrap();
         assert!(artifact.rust.contains("Option<bool>"));
         assert!(artifact.c.contains("return -1"));
+        assert!(artifact.header.contains("allow_eval"));
+        assert!(artifact.header.contains("#ifndef"));
+        assert!(artifact.header.contains("#define"));
+    }
+
+    #[test]
+    fn header_declares_allow_eval_with_an_include_guard() {
+        let table = pack(2, |encoding| encoding == 1).unwrap();
+        let artifact = export("allow", &table, true).unwrap();
+        assert!(artifact.c.contains("allow_eval"));
+        assert!(artifact
+            .header
+            .contains("int allow_eval(unsigned encoding);"));
+        assert!(artifact.header.contains("#ifndef CONST_EXPORT_ALLOW_H"));
+        assert!(artifact.header.contains("#define CONST_EXPORT_ALLOW_H"));
+        assert!(!artifact.header.contains("stdint.h"));
+        assert_eq!(artifact.table, table);
     }
 }
