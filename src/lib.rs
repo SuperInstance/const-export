@@ -1,6 +1,15 @@
 //! Pack a Boolean table and emit a small evaluator.
 //!
 //! Export is refused unless the caller marks the table as checked.
+//!
+//! ```
+//! use const_export::{eval, export, pack};
+//!
+//! let table = pack(2, |encoding| encoding == 1).unwrap();
+//! assert!(eval(&table, 1).unwrap());
+//! assert!(export("allow", &table, false).is_err());
+//! assert!(export("allow", &table, true).is_ok());
+//! ```
 
 #![forbid(unsafe_code)]
 
