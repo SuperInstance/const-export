@@ -2,7 +2,9 @@
 
 `const-export` packs a Boolean function into a byte table and emits a small Rust or C evaluator. The emitted code indexes the table. It does not contain the original expression.
 
-Export is refused unless the caller passes `checked = true`. This crate does not run the check. `frozen-guard` is the usual checker. The Boolean you pass here is the caller's statement that the check passed.
+`export` is refused unless the caller passes `checked = true`. That flag is a caller statement. This crate does not run the check on the `export` path. `frozen-guard` is the usual checker. The Boolean you pass here is the caller's statement that the check passed.
+
+`export_verified` is a separate path. It replays the table against a predicate and refuses to emit unless every encoding matches.
 
 ## Install
 
@@ -38,27 +40,38 @@ println!("{}", artifact.rust);
 println!("{}", artifact.c);
 ```
 
-The Rust artifact defines a `const` byte array and a function `allow(encoding) -> bool`. The C artifact defines a byte array and `allow_eval`. The name must be a non-empty identifier of ASCII letters, digits, or `_`.
+The Rust artifact defines a `const` byte array and a function `allow(encoding) -> Option<bool>`. `None` means the encoding is outside the table. `Some(true)` and `Some(false)` are the table values. The C artifact defines a byte array and `int allow_eval(unsigned encoding)`. It returns `1` for true, `0` for false, and `-1` for an out-of-range encoding. The name must be a non-empty identifier of ASCII letters, digits, or `_`.
 
 `export("allow", &table, false)` returns an error and emits nothing.
 
 ## Level 3 — replay the table
 
-After export, evaluate every encoding again with `eval` and compare it with the same predicate that was packed. The battle tests do that for every width from 1 through 8, and they check the two endpoints of a 16-bit table.
+`replay(&table, predicate)` walks every encoding and reports the first mismatch. Use it to verify a table without trusting a bare boolean.
+
+```rust
+use const_export::{export_verified, replay};
+
+replay(&table, |encoding| encoding == 1).unwrap();
+let artifact = export_verified("allow", &table, |encoding| encoding == 1).unwrap();
+```
+
+`export_verified` runs that replay itself and emits only when the table matches. A table that disagrees with its predicate is refused.
 
 A replay shows that the table matches the predicate that was packed. It does not show that the predicate matched an oracle. That earlier check belongs to the caller.
+
+After export, you can still evaluate every encoding again with `eval` and compare it with the same predicate that was packed. The battle tests do that for every width from 1 through 8, and they check the two endpoints of a 16-bit table.
 
 ## Level 4 — what the artifact is
 
 The artifact is a lookup table. Changing one input bit is one index. The table does not explain why an encoding is allowed. Keep the checked predicate and the check result beside the artifact if a later reader needs that reason.
 
-`checked = true` is trusted by this crate. Passing `true` without running a check produces an artifact. The refusal only happens when the caller passes `false`.
+`checked = true` is trusted by this crate. Passing `true` without running a check produces an artifact. The refusal on `export` only happens when the caller passes `false`. The emitted functions reject an encoding outside the table. They do not wrap the index and they do not read past the byte array.
 
 ## For agents
 
 1. Check the predicate first.
 2. Pack only the predicate that was checked.
-3. Call `export` with `checked` set from the check result, not from a default of true.
+3. Call `export` with `checked` set from the check result, not from a default of true. Or call `export_verified` with the predicate so the crate replays the table itself.
 4. Replay every encoding before shipping the artifact.
 5. Read [docs/guide.md](docs/guide.md) and [docs/agents.md](docs/agents.md).
 

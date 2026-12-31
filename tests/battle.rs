@@ -1,4 +1,7 @@
-use const_export::{eval, export, pack};
+use const_export::{eval, export, export_verified, pack, replay};
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
 
 #[test]
 fn every_width_through_eight_round_trips() {
@@ -13,9 +16,12 @@ fn every_width_through_eight_round_trips() {
             );
         }
         assert!(eval(&table, vectors).is_err());
+        replay(&table, |encoding| encoding.count_ones() % 2 == 1).unwrap();
         let artifact = export("parity", &table, true).unwrap();
         assert!(artifact.rust.contains("parity"));
+        assert!(artifact.rust.contains("Option<bool>"));
         assert!(artifact.c.contains("parity_eval"));
+        assert!(artifact.c.contains("return -1"));
     }
 }
 
@@ -27,6 +33,7 @@ fn width_limits_and_bad_names_are_rejected() {
     assert!(export("", &table, true).is_err());
     assert!(export("allow-me", &table, true).is_err());
     assert!(export("allow", &table, false).is_err());
+    assert!(export_verified("allow-me", &table, |_| true).is_err());
 }
 
 #[test]
@@ -37,4 +44,101 @@ fn sixteen_bit_table_is_exact() {
     assert!(eval(&table, 65535).unwrap());
     assert!(!eval(&table, 1).unwrap());
     assert!(!eval(&table, 65534).unwrap());
+}
+
+#[test]
+fn verifying_export_refuses_a_table_that_disagrees_with_its_predicate() {
+    let table = pack(3, |encoding| encoding & 1 == 1).unwrap();
+    let err = export_verified("odd", &table, |encoding| encoding & 1 == 0).unwrap_err();
+    assert!(err.contains("mismatch"), "{err}");
+    assert!(export("odd", &table, true).is_ok());
+}
+
+#[test]
+fn matching_table_still_exports() {
+    let table = pack(3, |encoding| encoding & 1 == 1).unwrap();
+    let artifact = export_verified("odd", &table, |encoding| encoding & 1 == 1).unwrap();
+    assert_eq!(artifact.table, table);
+    assert!(artifact
+        .rust
+        .contains("pub fn odd(encoding: u32) -> Option<bool>"));
+    assert!(artifact.c.contains("int odd_eval(unsigned encoding)"));
+}
+
+#[test]
+fn emitted_rust_and_c_reject_out_of_range_encodings() {
+    let table = pack(2, |encoding| encoding == 1).unwrap();
+    let artifact = export_verified("allow", &table, |encoding| encoding == 1).unwrap();
+    let dir = test_dir("emitted-range");
+    let _cleanup = Cleanup(dir.clone());
+
+    let rust_src = dir.join("allow.rs");
+    let rust_bin = dir.join("allow_rs");
+    fs::write(
+        &rust_src,
+        format!(
+            "{}\nfn main() {{\n    for encoding in [0u32, 1, 2, 3, 4, u32::MAX] {{\n        match allow(encoding) {{\n            None => println!(\"{{encoding}} none\"),\n            Some(value) => println!(\"{{encoding}} {{value}}\"),\n        }}\n    }}\n}}\n",
+            artifact.rust
+        ),
+    )
+    .unwrap();
+    let rustc = Command::new("rustc")
+        .args(["--edition", "2021", "-o"])
+        .arg(&rust_bin)
+        .arg(&rust_src)
+        .output()
+        .unwrap();
+    assert!(
+        rustc.status.success(),
+        "rustc failed: {}",
+        String::from_utf8_lossy(&rustc.stderr)
+    );
+    let rust_run = Command::new(&rust_bin).output().unwrap();
+    assert!(rust_run.status.success());
+    let rust_out = String::from_utf8(rust_run.stdout).unwrap();
+    assert_eq!(
+        rust_out,
+        "0 false\n1 true\n2 false\n3 false\n4 none\n4294967295 none\n"
+    );
+
+    let c_src = dir.join("allow.c");
+    let c_bin = dir.join("allow_c");
+    fs::write(
+        &c_src,
+        format!(
+            "#include <stdio.h>\n{}\nint main(void) {{\n    unsigned encodings[] = {{0u, 1u, 2u, 3u, 4u, 4294967295u}};\n    for (unsigned i = 0; i < 6; i++) {{\n        printf(\"%u %d\\n\", encodings[i], allow_eval(encodings[i]));\n    }}\n    return 0;\n}}\n",
+            artifact.c
+        ),
+    )
+    .unwrap();
+    let gcc = Command::new("gcc")
+        .args(["-std=c11", "-O0", "-o"])
+        .arg(&c_bin)
+        .arg(&c_src)
+        .output()
+        .unwrap();
+    assert!(
+        gcc.status.success(),
+        "gcc failed: {}",
+        String::from_utf8_lossy(&gcc.stderr)
+    );
+    let c_run = Command::new(&c_bin).output().unwrap();
+    assert!(c_run.status.success());
+    let c_out = String::from_utf8(c_run.stdout).unwrap();
+    assert_eq!(c_out, "0 0\n1 1\n2 0\n3 0\n4 -1\n4294967295 -1\n");
+}
+
+fn test_dir(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+struct Cleanup(PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
