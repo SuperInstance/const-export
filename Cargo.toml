@@ -1,0 +1,21 @@
+[package]
+name = "const-export"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.77"
+license = "MIT OR Apache-2.0"
+description = "Pack a checked Boolean table and emit a small Rust or C evaluator."
+readme = "README.md"
+repository = "https://github.com/SuperInstance/const-export"
+homepage = "https://github.com/SuperInstance/const-export"
+keywords = ['codegen', 'boolean', 'table']
+categories = ['development-tools']
+
+[lib]
+name = "const_export"
+path = "src/lib.rs"
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
