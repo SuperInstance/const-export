@@ -1,5 +1,7 @@
 # const-export
 
+[Source](https://github.com/SuperInstance/const-export) · [API docs](https://docs.rs/const-export) · [crates.io](https://crates.io/crates/const-export)
+
 `const-export` packs a Boolean function into a byte table and emits a small Rust or C evaluator. The emitted code indexes the table. It does not contain the original expression.
 
 `export` is refused unless the caller passes `checked = true`. That flag is a caller statement. This crate does not run the check on the `export` path. `frozen-guard` is the usual checker. The Boolean you pass here is the caller's statement that the check passed.
@@ -77,6 +79,12 @@ A header makes the fragment callable. A compiled table is still only as good as 
 3. Call `export` with `checked` set from the check result, not from a default of true. Or call `export_verified` with the predicate so the crate replays the table itself.
 4. Replay every encoding before shipping the artifact.
 5. Read [docs/guide.md](docs/guide.md) and [docs/agents.md](docs/agents.md).
+
+## Related crates
+
+- [`frozen-guard`](https://crates.io/crates/frozen-guard): does the check this crate asks for
+- [`guard-verilog`](https://crates.io/crates/guard-verilog): emits gates instead of a table
+- [`clock-step`](https://crates.io/crates/clock-step): holds the answer off after a fault
 
 ## License
 
