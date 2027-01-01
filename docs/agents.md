@@ -47,3 +47,7 @@ A simple identifier starts with an ASCII letter or `_`. Later characters are ASC
 ## Out of scope
 
 Running the oracle, compiling C, and flashing a device. The crate emits the header text. The caller writes the files and compiles them.
+
+## Does not prove
+
+A replay does not prove that the predicate matched an oracle. A compiled table is only as good as the check that produced it. Compiling the C, or including the header, does not replay the predicate.
